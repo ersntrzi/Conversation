@@ -33,16 +33,14 @@ const gate = document.getElementById("gate");
 const gateForm = gate.querySelector("form");
 const gatePassword = document.getElementById("gate-password");
 const gateError = document.getElementById("gate-error");
+const RESERVED = new Set(["about", "api", "assets", "favicon.svg", "index.html", "login", "logout", "p", "public.css", "public.js", "robots.txt", "server", "ws"]);
 let socket;
 let chatToken = sessionStorage.getItem("conversation_token") || "";
 let started = false;
+let dbPromise;
 
 function api(path) {
   return `${API}${path}`;
-}
-
-function authHeaders(extra = {}) {
-  return chatToken ? { ...extra, Authorization: `Bearer ${chatToken}` } : { ...extra };
 }
 
 function showLogin(message) {
@@ -59,22 +57,6 @@ function showChat() {
   shell.hidden = false;
 }
 
-async function apiFetch(path, options = {}) {
-  const response = await fetch(api(path), { ...options, headers: authHeaders(options.headers || {}) });
-  if (response.status === 401) {
-    chatToken = "";
-    sessionStorage.removeItem("conversation_token");
-    showLogin("Şifre gerekli.");
-  }
-  return response;
-}
-
-async function loadPrivateImage(id) {
-  const response = await apiFetch(`/api/public/images/${id}`);
-  if (!response.ok) return "";
-  return URL.createObjectURL(await response.blob());
-}
-
 function showError(message) {
   errorEl.hidden = !message;
   errorEl.textContent = message || "";
@@ -83,6 +65,127 @@ function showError(message) {
 function pageHref(pageSlug) {
   if (onPages) return pageSlug === "about" ? "./" : `./?konusma=${encodeURIComponent(pageSlug)}`;
   return pageSlug === "about" ? "/about" : `/p/${pageSlug}`;
+}
+
+function openDb() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const request = indexedDB.open("konusmalar", 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains("pages")) db.createObjectStore("pages", { keyPath: "slug" });
+        if (!db.objectStoreNames.contains("messages")) {
+          const messages = db.createObjectStore("messages", { keyPath: "id" });
+          messages.createIndex("slug", "slug");
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+  return dbPromise;
+}
+
+function readStore(storeName, mode, run) {
+  return openDb().then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, mode);
+        const store = tx.objectStore(storeName);
+        const request = run(store);
+        tx.oncomplete = () => resolve(request?.result);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      }),
+  );
+}
+
+function listPages() {
+  return readStore("pages", "readonly", (store) => store.getAll()).then((pages) => {
+    const list = Array.isArray(pages) ? pages : [];
+    list.sort((left, right) => {
+      if (left.slug === "about") return -1;
+      if (right.slug === "about") return 1;
+      return left.title.localeCompare(right.title, "tr");
+    });
+    return list;
+  });
+}
+
+function savePage(page) {
+  return readStore("pages", "readwrite", (store) => store.put(page));
+}
+
+function readPage(pageSlug) {
+  return readStore("pages", "readonly", (store) => store.get(pageSlug));
+}
+
+function listMessages(pageSlug) {
+  return openDb().then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction("messages", "readonly");
+        const request = tx.objectStore("messages").index("slug").getAll(pageSlug);
+        request.onsuccess = () => {
+          const messages = Array.isArray(request.result) ? request.result : [];
+          messages.sort((left, right) => String(left.at).localeCompare(String(right.at)));
+          resolve(messages);
+        };
+        request.onerror = () => reject(request.error);
+      }),
+  );
+}
+
+async function saveMessage(message) {
+  const existing = await listMessages(message.slug);
+  if (existing.some((item) => item.id === message.id)) return;
+  if (existing.length >= 500) {
+    const oldest = existing[0];
+    if (oldest) await readStore("messages", "readwrite", (store) => store.delete(oldest.id));
+  }
+  await readStore("messages", "readwrite", (store) => store.put(message));
+}
+
+async function removeConversation(pageSlug) {
+  if (pageSlug === "about") return;
+  const messages = await listMessages(pageSlug);
+  await openDb().then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(["pages", "messages"], "readwrite");
+        tx.objectStore("pages").delete(pageSlug);
+        for (const message of messages) tx.objectStore("messages").delete(message.id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      }),
+  );
+}
+
+function validNewSlug(pageSlug) {
+  return /^[a-z0-9-]{1,40}$/.test(pageSlug) && !RESERVED.has(pageSlug);
+}
+
+function slugify(title) {
+  const map = { ç: "c", ğ: "g", ı: "i", ö: "o", ş: "s", ü: "u" };
+  return title
+    .trim()
+    .toLocaleLowerCase("tr")
+    .replace(/[çğıöşü]/g, (letter) => map[letter] ?? letter)
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+}
+
+function isPhoto(value) {
+  return typeof value === "string" && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$/.test(value);
+}
+
+async function ensureLocalPages() {
+  const about = await readPage("about");
+  if (!about) await savePage({ slug: "about", title: "Hakkında" });
+  if (slug !== "about" && /^[a-z0-9-]{1,40}$/.test(slug) && !(await readPage(slug))) {
+    await savePage({ slug, title: slug });
+  }
 }
 
 function renderPages(pages) {
@@ -102,12 +205,17 @@ function renderPages(pages) {
       remove.textContent = "Sil";
       remove.addEventListener("click", async () => {
         if (!confirm(`"${page.title}" konuşması silinsin mi?`)) return;
-        const response = await apiFetch(`/api/public/pages/${encodeURIComponent(page.slug)}`, { method: "DELETE" });
-        if (!response.ok) {
+        try {
+          await removeConversation(page.slug);
+        } catch {
           showError("Konuşma silinemedi.");
           return;
         }
+        if (socket?.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: "page-delete", slug: page.slug }));
+        }
         if (page.slug === slug) location.href = pageHref("about");
+        else renderPages(await listPages());
       });
       row.append(remove);
     }
@@ -125,6 +233,11 @@ function formatTime(value) {
     day: "2-digit",
     month: "2-digit",
   });
+}
+
+function photoExt(dataUrl) {
+  const mime = dataUrl.slice(5, dataUrl.indexOf(";"));
+  return mime === "image/jpeg" ? "jpg" : mime.slice("image/".length) || "png";
 }
 
 function addMessage(message) {
@@ -157,13 +270,11 @@ function addMessage(message) {
     text.textContent = body;
     bubble.append(text);
   }
-  if (typeof message.image === "string" && /^[a-f0-9]{32}$/.test(message.image)) {
+  if (isPhoto(message.image)) {
     const photo = document.createElement("img");
     photo.className = "photo";
     photo.alt = "Fotoğraf";
-    loadPrivateImage(message.image).then((url) => {
-      if (url) photo.src = url;
-    });
+    photo.src = message.image;
     photo.tabIndex = 0;
     photo.addEventListener("click", () => openPhoto(message.image));
     photo.addEventListener("keydown", (event) => {
@@ -196,17 +307,28 @@ function renderHistory(messages) {
 }
 
 async function loadPage() {
-  const response = await apiFetch(`/api/public/pages/${encodeURIComponent(slug)}`);
-  if (!response.ok) {
+  await ensureLocalPages();
+  const page = await readPage(slug);
+  if (!page) {
     showError("Konuşma bulunamadı.");
     return;
   }
-  const page = await response.json();
   titleEl.textContent = page.title;
   document.title = page.title;
-  renderHistory(Array.isArray(page.messages) ? page.messages : []);
-  const list = await apiFetch("/api/public/pages");
-  if (list.ok) renderPages(await list.json());
+  renderHistory(await listMessages(slug));
+  renderPages(await listPages());
+}
+
+async function rememberPages(pages) {
+  for (const page of pages) {
+    if (!page || typeof page.slug !== "string" || typeof page.title !== "string") continue;
+    if (page.slug !== "about" && !validNewSlug(page.slug)) continue;
+    const title = page.title.trim();
+    if (!title || title.length > 60) continue;
+    const current = await readPage(page.slug);
+    if (!current) await savePage({ slug: page.slug, title });
+  }
+  renderPages(await listPages());
 }
 
 function connect() {
@@ -216,6 +338,9 @@ function connect() {
   socket = new WebSocket(`${protocol}//${socketHost}/ws?slug=${encodeURIComponent(slug)}&token=${encodeURIComponent(chatToken)}`);
   socket.addEventListener("open", () => {
     statusEl.textContent = "Canlı bağlantı açık.";
+    listPages().then((pages) => {
+      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "pages", pages }));
+    });
   });
   socket.addEventListener("close", () => {
     if (!chatToken) return;
@@ -229,11 +354,22 @@ function connect() {
     } catch {
       return;
     }
-    if (message.type === "pages" && Array.isArray(message.pages)) renderPages(message.pages);
-    if (message.type === "history" && message.slug === slug && Array.isArray(message.messages)) {
-      renderHistory(message.messages);
+    if (message.type === "pages" && Array.isArray(message.pages)) {
+      rememberPages(message.pages).catch(() => showError("Konuşma kaydedilemedi."));
     }
-    if (message.type === "message" && message.slug === slug) addMessage(message.message);
+    if (message.type === "page-delete" && typeof message.slug === "string" && message.slug !== "about") {
+      removeConversation(message.slug)
+        .then(async () => {
+          if (message.slug === slug) location.href = pageHref("about");
+          else renderPages(await listPages());
+        })
+        .catch(() => showError("Konuşma silinemedi."));
+    }
+    if (message.type === "message" && message.slug === slug && message.message) {
+      const incoming = { ...message.message, slug };
+      addMessage(incoming);
+      saveMessage(incoming).catch(() => showError("Mesaj tarayıcıya kaydedilemedi."));
+    }
     if (message.type === "typing" && Array.isArray(message.names)) {
       const names = [...new Set(message.names.filter((name) => typeof name === "string" && name))];
       typingEl.hidden = names.length === 0;
@@ -248,13 +384,11 @@ function resizeDraft() {
   draft.style.height = `${Math.min(Math.max(draft.scrollHeight, 96), 240)}px`;
 }
 
-function openPhoto(id) {
-  lightboxDownload.dataset.image = id;
+function openPhoto(dataUrl) {
+  lightboxDownload.dataset.image = dataUrl;
   lightbox.hidden = false;
   lightboxClose.focus();
-  loadPrivateImage(id).then((url) => {
-    if (url) lightboxPhoto.src = url;
-  });
+  lightboxPhoto.src = dataUrl;
 }
 
 function closePhoto() {
@@ -263,22 +397,14 @@ function closePhoto() {
   lightboxDownload.removeAttribute("href");
 }
 
-lightboxDownload.addEventListener("click", async (event) => {
+lightboxDownload.addEventListener("click", (event) => {
   event.preventDefault();
-  const id = lightboxDownload.dataset.image;
-  if (!id) return;
-  const response = await apiFetch(`/api/public/images/${id}?indir=1`);
-  if (!response.ok) {
-    showError("Fotoğraf indirilemedi.");
-    return;
-  }
-  const blob = await response.blob();
-  const ext = blob.type === "image/jpeg" ? "jpg" : (blob.type.split("/")[1] || "png");
+  const dataUrl = lightboxDownload.dataset.image;
+  if (!isPhoto(dataUrl)) return;
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = `fotograf.${ext}`;
+  link.href = dataUrl;
+  link.download = `fotograf.${photoExt(dataUrl)}`;
   link.click();
-  URL.revokeObjectURL(link.href);
 });
 
 lightboxClose.addEventListener("click", closePhoto);
@@ -311,6 +437,15 @@ function setPhoto(file) {
   showError("");
 }
 
+function readPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
 composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = draft.value.replace(/\r\n/g, "\n");
@@ -319,17 +454,11 @@ composer.addEventListener("submit", async (event) => {
   let image = "";
   try {
     if (pendingPhoto) {
-      const response = await apiFetch(`/api/public/images?slug=${encodeURIComponent(slug)}`, {
-        method: "POST",
-        headers: { "Content-Type": pendingPhoto.type || "application/octet-stream" },
-        body: pendingPhoto,
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok || typeof body.id !== "string") {
-        showError(body.error || "Fotoğraf gönderilemedi.");
+      image = await readPhoto(pendingPhoto);
+      if (!isPhoto(image)) {
+        showError("Yalnızca PNG, JPEG, GIF veya WebP gönderilebilir.");
         return;
       }
-      image = body.id;
     }
     socket.send(JSON.stringify({ type: "message", text, image }));
     clearTimeout(typingTimer);
@@ -408,17 +537,34 @@ newChat.addEventListener("submit", async (event) => {
     showError("Konuşma adı yazın.");
     return;
   }
-  const response = await apiFetch("/api/public/pages", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title }),
-  });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    showError(body.error || "Konuşma başlatılamadı.");
+  if (title.length > 60) {
+    showError("Konuşma adı 1 ile 60 karakter arasında olmalı.");
     return;
   }
-  location.href = pageHref(body.slug);
+  try {
+    const pages = await listPages();
+    if (pages.length >= 200) {
+      showError("Konuşma sınırına ulaşıldı.");
+      return;
+    }
+    const existing = new Set(pages.map((page) => page.slug));
+    let base = slugify(title);
+    if (!base || !validNewSlug(base)) base = "konusma";
+    let nextSlug = base;
+    let suffix = 2;
+    while (!validNewSlug(nextSlug) || existing.has(nextSlug)) {
+      const tail = `-${suffix}`;
+      nextSlug = `${base.slice(0, 40 - tail.length)}${tail}`;
+      suffix += 1;
+      if (suffix > 200) break;
+    }
+    const page = { slug: nextSlug, title };
+    await savePage(page);
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "page", page }));
+    location.href = pageHref(nextSlug);
+  } catch {
+    showError("Konuşma başlatılamadı.");
+  }
 });
 
 function startChat() {

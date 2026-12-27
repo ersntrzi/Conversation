@@ -10,6 +10,16 @@ html, body { margin: 0; height: 100%; }
   display: grid;
   grid-template-columns: 280px 1fr;
 }
+.shell[hidden], .gate[hidden] { display: none; }
+.gate {
+  width: min(100% - 32px, 360px);
+  margin: 12vh auto 0;
+  padding: 22px;
+  background: #fff;
+  border: 1px solid #d5e6dc;
+  border-radius: 16px;
+}
+.gate h1 { margin-bottom: 14px; }
 aside {
   background: #fff;
   border-right: 1px solid #d5e6dc;

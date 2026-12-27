@@ -28,10 +28,50 @@ const slug = onPages
   ? new URLSearchParams(location.search).get("konusma") || "about"
   : location.pathname.replace(/^\/+/, "").replace(/^p\//, "") || "about";
 const seen = new Set();
+const shell = document.querySelector(".shell");
+const gate = document.getElementById("gate");
+const gatePassword = document.getElementById("gate-password");
+const gateError = document.getElementById("gate-error");
 let socket;
+let chatToken = sessionStorage.getItem("conversation_token") || "";
+let started = false;
 
 function api(path) {
   return `${API}${path}`;
+}
+
+function authHeaders(extra = {}) {
+  return chatToken ? { ...extra, Authorization: `Bearer ${chatToken}` } : { ...extra };
+}
+
+function showLogin(message) {
+  started = false;
+  shell.hidden = true;
+  gate.hidden = false;
+  gateError.hidden = !message;
+  gateError.textContent = message || "";
+  gatePassword.focus();
+}
+
+function showChat() {
+  gate.hidden = true;
+  shell.hidden = false;
+}
+
+async function apiFetch(path, options = {}) {
+  const response = await fetch(api(path), { ...options, headers: authHeaders(options.headers || {}) });
+  if (response.status === 401) {
+    chatToken = "";
+    sessionStorage.removeItem("conversation_token");
+    showLogin("Şifre gerekli.");
+  }
+  return response;
+}
+
+async function loadPrivateImage(id) {
+  const response = await apiFetch(`/api/public/images/${id}`);
+  if (!response.ok) return "";
+  return URL.createObjectURL(await response.blob());
 }
 
 function showError(message) {
@@ -61,7 +101,7 @@ function renderPages(pages) {
       remove.textContent = "Sil";
       remove.addEventListener("click", async () => {
         if (!confirm(`"${page.title}" konuşması silinsin mi?`)) return;
-        const response = await fetch(api(`/api/public/pages/${encodeURIComponent(page.slug)}`), { method: "DELETE" });
+        const response = await apiFetch(`/api/public/pages/${encodeURIComponent(page.slug)}`, { method: "DELETE" });
         if (!response.ok) {
           showError("Konuşma silinemedi.");
           return;
@@ -120,7 +160,9 @@ function addMessage(message) {
     const photo = document.createElement("img");
     photo.className = "photo";
     photo.alt = "Fotoğraf";
-    photo.src = api(`/api/public/images/${message.image}`);
+    loadPrivateImage(message.image).then((url) => {
+      if (url) photo.src = url;
+    });
     photo.tabIndex = 0;
     photo.addEventListener("click", () => openPhoto(message.image));
     photo.addEventListener("keydown", (event) => {
@@ -153,7 +195,7 @@ function renderHistory(messages) {
 }
 
 async function loadPage() {
-  const response = await fetch(api(`/api/public/pages/${encodeURIComponent(slug)}`));
+  const response = await apiFetch(`/api/public/pages/${encodeURIComponent(slug)}`);
   if (!response.ok) {
     showError("Konuşma bulunamadı.");
     return;
@@ -162,18 +204,20 @@ async function loadPage() {
   titleEl.textContent = page.title;
   document.title = page.title;
   renderHistory(Array.isArray(page.messages) ? page.messages : []);
-  const list = await fetch(api("/api/public/pages"));
+  const list = await apiFetch("/api/public/pages");
   if (list.ok) renderPages(await list.json());
 }
 
 function connect() {
   const socketHost = onPages ? "portal.ersinterzi.com.tr" : location.host;
   const protocol = onPages || location.protocol === "https:" ? "wss:" : "ws:";
-  socket = new WebSocket(`${protocol}//${socketHost}/ws?slug=${encodeURIComponent(slug)}`);
+  if (!chatToken) return;
+  socket = new WebSocket(`${protocol}//${socketHost}/ws?slug=${encodeURIComponent(slug)}&token=${encodeURIComponent(chatToken)}`);
   socket.addEventListener("open", () => {
     statusEl.textContent = "Canlı bağlantı açık.";
   });
   socket.addEventListener("close", () => {
+    if (!chatToken) return;
     statusEl.textContent = "Bağlantı koptu, yeniden deneniyor…";
     setTimeout(connect, 1200);
   });
@@ -204,11 +248,12 @@ function resizeDraft() {
 }
 
 function openPhoto(id) {
-  lightboxPhoto.src = api(`/api/public/images/${id}`);
-  lightboxDownload.href = api(`/api/public/images/${id}?indir=1`);
   lightboxDownload.dataset.image = id;
   lightbox.hidden = false;
   lightboxClose.focus();
+  loadPrivateImage(id).then((url) => {
+    if (url) lightboxPhoto.src = url;
+  });
 }
 
 function closePhoto() {
@@ -218,11 +263,10 @@ function closePhoto() {
 }
 
 lightboxDownload.addEventListener("click", async (event) => {
-  if (!onPages) return;
   event.preventDefault();
   const id = lightboxDownload.dataset.image;
   if (!id) return;
-  const response = await fetch(api(`/api/public/images/${id}?indir=1`));
+  const response = await apiFetch(`/api/public/images/${id}?indir=1`);
   if (!response.ok) {
     showError("Fotoğraf indirilemedi.");
     return;
@@ -274,7 +318,7 @@ composer.addEventListener("submit", async (event) => {
   let image = "";
   try {
     if (pendingPhoto) {
-      const response = await fetch(api(`/api/public/images?slug=${encodeURIComponent(slug)}`), {
+      const response = await apiFetch(`/api/public/images?slug=${encodeURIComponent(slug)}`, {
         method: "POST",
         headers: { "Content-Type": pendingPhoto.type || "application/octet-stream" },
         body: pendingPhoto,
@@ -363,7 +407,7 @@ newChat.addEventListener("submit", async (event) => {
     showError("Konuşma adı yazın.");
     return;
   }
-  const response = await fetch(api("/api/public/pages"), {
+  const response = await apiFetch("/api/public/pages", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ title }),
@@ -376,4 +420,30 @@ newChat.addEventListener("submit", async (event) => {
   location.href = pageHref(body.slug);
 });
 
-loadPage().then(connect).catch(() => showError("Konuşma yüklenemedi."));
+function startChat() {
+  if (started || !chatToken) return;
+  started = true;
+  showChat();
+  loadPage().then(connect).catch(() => showError("Konuşma yüklenemedi."));
+}
+
+gate.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const response = await fetch(api("/api/public/login"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password: gatePassword.value }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || typeof body.token !== "string") {
+    showLogin(body.error || "Şifre hatalı.");
+    return;
+  }
+  chatToken = body.token;
+  sessionStorage.setItem("conversation_token", chatToken);
+  gatePassword.value = "";
+  startChat();
+});
+
+if (chatToken) startChat();
+else showLogin("");

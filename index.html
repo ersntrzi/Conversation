@@ -8,7 +8,14 @@
     <link rel="stylesheet" href="public.css" />
   </head>
   <body>
-    <div class="shell">
+    <form id="gate" class="gate">
+      <h1>Konuşmalar</h1>
+      <label for="gate-password">Şifre</label>
+      <input id="gate-password" type="password" autocomplete="current-password" />
+      <button type="submit">Giriş yap</button>
+      <p id="gate-error" class="error" hidden></p>
+    </form>
+    <div class="shell" hidden>
       <aside>
         <p class="eyebrow">Herkese açık</p>
         <h1>Konuşmalar</h1>

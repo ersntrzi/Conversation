@@ -353,7 +353,17 @@ function connect() {
   socket.addEventListener("close", () => {
     if (!chatToken) return;
     statusEl.textContent = "Bağlantı koptu, yeniden deneniyor…";
-    setTimeout(connect, 1200);
+    fetch(api("/api/public/session"), { headers: { Authorization: `Bearer ${chatToken}` } })
+      .then((response) => {
+        if (response.status === 401) {
+          chatToken = "";
+          sessionStorage.removeItem("conversation_token");
+          showLogin("Şifre gerekli.");
+          return;
+        }
+        setTimeout(connect, 1200);
+      })
+      .catch(() => setTimeout(connect, 1200));
   });
   socket.addEventListener("message", (event) => {
     let message;

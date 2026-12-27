@@ -30,6 +30,7 @@ const slug = onPages
 const seen = new Set();
 const shell = document.querySelector(".shell");
 const gate = document.getElementById("gate");
+const gateForm = gate.querySelector("form");
 const gatePassword = document.getElementById("gate-password");
 const gateError = document.getElementById("gate-error");
 let socket;
@@ -427,7 +428,7 @@ function startChat() {
   loadPage().then(connect).catch(() => showError("Konuşma yüklenemedi."));
 }
 
-gate.addEventListener("submit", async (event) => {
+gateForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const response = await fetch(api("/api/public/login"), {
     method: "POST",

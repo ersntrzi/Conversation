@@ -10,16 +10,26 @@ html, body { margin: 0; height: 100%; }
   display: grid;
   grid-template-columns: 280px 1fr;
 }
-.shell[hidden], .gate[hidden] { display: none; }
+.shell[hidden], .gate[hidden], .shell[hidden] { display: none !important; }
 .gate {
-  width: min(100% - 32px, 360px);
-  margin: 12vh auto 0;
-  padding: 22px;
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(16, 32, 24, 0.42);
+}
+.gate-card {
+  width: min(100%, 380px);
+  padding: 26px 24px 22px;
   background: #fff;
   border: 1px solid #d5e6dc;
-  border-radius: 16px;
+  border-radius: 20px;
+  box-shadow: 0 18px 50px rgba(16, 32, 24, 0.18);
 }
-.gate h1 { margin-bottom: 14px; }
+.gate-card h1 { margin: 4px 0 8px; }
+.gate-lead { margin: 0 0 16px; color: #345246; }
+.gate-card button { width: 100%; margin-top: 4px; }
 aside {
   background: #fff;
   border-right: 1px solid #d5e6dc;

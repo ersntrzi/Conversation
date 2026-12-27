@@ -5,16 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex, nofollow, noarchive" />
     <title>Konuşmalar</title>
-    <link rel="stylesheet" href="public.css" />
+    <link rel="stylesheet" href="public.css?v=3" />
   </head>
   <body>
-    <form id="gate" class="gate">
-      <h1>Konuşmalar</h1>
-      <label for="gate-password">Şifre</label>
-      <input id="gate-password" type="password" autocomplete="current-password" />
-      <button type="submit">Giriş yap</button>
-      <p id="gate-error" class="error" hidden></p>
-    </form>
+    <div id="gate" class="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title">
+      <form class="gate-card">
+        <p class="eyebrow">Konuşmalar</p>
+        <h1 id="gate-title">Şifre</h1>
+        <p class="gate-lead">Sohbeti açmak için şifreyi yaz.</p>
+        <label for="gate-password">Şifre</label>
+        <input id="gate-password" type="password" autocomplete="current-password" />
+        <button type="submit">Giriş yap</button>
+        <p id="gate-error" class="error" hidden></p>
+      </form>
+    </div>
     <div class="shell" hidden>
       <aside>
         <p class="eyebrow">Herkese açık</p>
@@ -57,6 +61,6 @@
       <img id="lightbox-photo" alt="Büyütülmüş fotoğraf" />
       <a id="lightbox-download" download="fotograf">İndir</a>
     </div>
-    <script src="public.js"></script>
+    <script src="public.js?v=3"></script>
   </body>
 </html>

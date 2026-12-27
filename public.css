@@ -113,13 +113,37 @@ button {
   gap: 10px;
 }
 .bubble {
+  position: relative;
   max-width: min(100%, 560px);
   background: #fff;
   border: 1px solid #d5e6dc;
   border-radius: 16px 16px 16px 4px;
   padding: 10px 12px;
 }
+.bubble .copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: #0b3d28;
+  font-size: 0.78rem;
+  opacity: 0;
+  pointer-events: none;
+}
+.bubble:hover .copy,
+.bubble:focus-within .copy {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .bubble .copy {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 .bubble.wide { max-width: 100%; width: 100%; }
+.bubble.has-copy { padding-right: 92px; }
 .bubble p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bubble pre {
   margin: 0;

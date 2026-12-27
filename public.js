@@ -127,6 +127,29 @@ function formatTime(value) {
   });
 }
 
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const field = document.createElement("textarea");
+    field.value = text;
+    field.setAttribute("readonly", "");
+    field.style.position = "fixed";
+    field.style.left = "-9999px";
+    document.body.append(field);
+    field.select();
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    }
+    field.remove();
+    return copied;
+  }
+}
+
 function addMessage(message) {
   if (!message || seen.has(message.id)) return;
   seen.add(message.id);
@@ -140,6 +163,7 @@ function addMessage(message) {
     lines.some((line) => /^[ \t]{2,}\S/.test(line)) ||
     (lines.length > 1 && /[{};=<>]/.test(body));
   bubble.className = codeLike || message.image ? "bubble wide" : "bubble";
+  if (body) bubble.classList.add("has-copy");
   if (message.browser || message.ip) {
     const who = document.createElement("span");
     who.className = "who";
@@ -156,6 +180,21 @@ function addMessage(message) {
     const text = document.createElement("p");
     text.textContent = body;
     bubble.append(text);
+  }
+  if (body) {
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "copy";
+    copy.textContent = "Kopyala";
+    copy.addEventListener("click", async () => {
+      const copied = await copyText(body);
+      copy.textContent = copied ? "Kopyalandı" : "Kopyalanamadı";
+      clearTimeout(copy.resetTimer);
+      copy.resetTimer = setTimeout(() => {
+        copy.textContent = "Kopyala";
+      }, 1400);
+    });
+    bubble.append(copy);
   }
   if (typeof message.image === "string" && /^[a-f0-9]{32}$/.test(message.image)) {
     const photo = document.createElement("img");

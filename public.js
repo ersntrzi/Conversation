@@ -79,8 +79,16 @@ function openDb() {
           messages.createIndex("slug", "slug");
         }
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
+        resolve(db);
+      };
       request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error("blocked"));
     });
   }
   return dbPromise;

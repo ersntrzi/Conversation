@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Konuşmalar</title>
+    <script>
+      const match = location.pathname.match(/\/p\/([a-z0-9-]{1,40})\/?$/);
+      location.replace("/Conversation/" + (match ? "?konusma=" + match[1] : ""));
+    </script>
+  </head>
+  <body></body>
+</html>

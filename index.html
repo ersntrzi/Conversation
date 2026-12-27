@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow, noarchive" />
+    <title>Konuşmalar</title>
+    <link rel="stylesheet" href="public.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <aside>
+        <p class="eyebrow">Herkese açık</p>
+        <h1>Konuşmalar</h1>
+        <button id="new-toggle" type="button">Yeni konuşma</button>
+        <form id="new-chat" hidden>
+          <label for="new-title">Konuşma adı</label>
+          <input id="new-title" maxlength="60" autocomplete="off" placeholder="Örneğin Yazılım" />
+          <button type="submit">Başlat</button>
+        </form>
+        <nav id="pages" aria-label="Konuşmalar"></nav>
+        <p id="error" class="error" hidden></p>
+      </aside>
+      <section class="chat">
+        <header>
+          <div>
+            <p class="eyebrow">Sohbet</p>
+            <h2 id="title">Konuşma</h2>
+          </div>
+          <p id="status">Bağlanıyor…</p>
+        </header>
+        <p id="typing" hidden></p>
+        <div id="messages" aria-live="polite"></div>
+        <form id="composer">
+          <label class="sr-only" for="draft">Mesaj veya kod</label>
+          <textarea id="draft" maxlength="20000" rows="4" spellcheck="false" placeholder="Mesaj, kod veya fotoğraf yapıştırın"></textarea>
+          <div id="photo-preview" hidden>
+            <img id="photo-thumb" alt="Yapıştırılan fotoğraf" />
+            <button id="photo-clear" type="button">Kaldır</button>
+          </div>
+          <div class="composer-bar">
+            <p>Enter yeni satır ekler. Fotoğrafı kopyalayıp yapıştırın. Göndermek için Ctrl+Enter veya Gönder.</p>
+            <button type="submit">Gönder</button>
+          </div>
+        </form>
+      </section>
+    </div>
+    <div id="lightbox" hidden>
+      <button id="lightbox-close" type="button">Kapat</button>
+      <img id="lightbox-photo" alt="Büyütülmüş fotoğraf" />
+      <a id="lightbox-download" download="fotograf">İndir</a>
+    </div>
+    <script src="public.js"></script>
+  </body>
+</html>

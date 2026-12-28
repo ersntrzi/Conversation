@@ -438,7 +438,7 @@ draft.addEventListener("input", () => {
   }
   sendTyping(true);
   clearTimeout(typingTimer);
-  typingTimer = setTimeout(() => sendTyping(false), 1400);
+  typingTimer = setTimeout(() => sendTyping(false), 3000);
 });
 
 draft.addEventListener("paste", (event) => {

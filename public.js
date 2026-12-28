@@ -33,7 +33,14 @@ const gate = document.getElementById("gate");
 const gateForm = gate.querySelector("form");
 const gatePassword = document.getElementById("gate-password");
 const gateError = document.getElementById("gate-error");
-let socket;
+const POLL_VISIBLE_MS = 2000;
+const POLL_HIDDEN_MS = 15000;
+const TYPING_REFRESH_MS = 2000;
+const tabId = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+let messageCount = 0;
+let pollTimer = 0;
+let pollRun = 0;
+let typingSentAt = 0;
 let chatToken = sessionStorage.getItem("conversation_token") || "";
 let started = false;
 
@@ -47,6 +54,8 @@ function authHeaders(extra = {}) {
 
 function showLogin(message) {
   started = false;
+  clearTimeout(pollTimer);
+  pollRun += 1;
   shell.hidden = true;
   gate.hidden = false;
   gateError.hidden = !message;
@@ -243,54 +252,57 @@ async function loadPage() {
   const page = await response.json();
   titleEl.textContent = page.title;
   document.title = page.title;
-  renderHistory(Array.isArray(page.messages) ? page.messages : []);
+  const messages = Array.isArray(page.messages) ? page.messages : [];
+  renderHistory(messages);
+  messageCount = messages.length;
   const list = await apiFetch("/api/public/pages");
   if (list.ok) renderPages(await list.json());
 }
 
-function connect() {
-  const socketHost = onPages ? "portal.ersinterzi.com.tr" : location.host;
-  const protocol = onPages || location.protocol === "https:" ? "wss:" : "ws:";
-  if (!chatToken) return;
-  socket = new WebSocket(`${protocol}//${socketHost}/ws?slug=${encodeURIComponent(slug)}&token=${encodeURIComponent(chatToken)}`);
-  socket.addEventListener("open", () => {
-    statusEl.textContent = "Canlı bağlantı açık.";
-  });
-  socket.addEventListener("close", () => {
-    if (!chatToken) return;
-    statusEl.textContent = "Bağlantı koptu, yeniden deneniyor…";
-    fetch(api("/api/public/session"), { headers: { Authorization: `Bearer ${chatToken}` } })
-      .then((response) => {
-        if (response.status === 401) {
-          chatToken = "";
-          sessionStorage.removeItem("conversation_token");
-          showLogin("Şifre gerekli.");
-          return;
-        }
-        setTimeout(connect, 1200);
-      })
-      .catch(() => setTimeout(connect, 1200));
-  });
-  socket.addEventListener("message", (event) => {
-    let message;
-    try {
-      message = JSON.parse(event.data);
-    } catch {
+function showTyping(names) {
+  const unique = [...new Set((names || []).filter((name) => typeof name === "string" && name))];
+  typingEl.hidden = unique.length === 0;
+  typingEl.textContent = unique.length ? `${unique.join(", ")} yazıyor...` : "";
+}
+
+async function poll(run) {
+  if (run !== pollRun || !started) return;
+  try {
+    const response = await apiFetch(
+      `/api/public/pages/${encodeURIComponent(slug)}/updates?after=${messageCount}&client=${tabId}`,
+    );
+    if (run !== pollRun || !started) return;
+    if (response.status === 404) {
+      if (slug !== "about") location.href = pageHref("about");
+      else showError("Konuşma bulunamadı.");
       return;
     }
-    if (message.type === "pages" && Array.isArray(message.pages)) renderPages(message.pages);
-    if (message.type === "history" && message.slug === slug && Array.isArray(message.messages)) {
-      renderHistory(message.messages);
-    }
-    if (message.type === "message" && message.slug === slug) addMessage(message.message);
-    if (message.type === "typing" && Array.isArray(message.names)) {
-      const names = [...new Set(message.names.filter((name) => typeof name === "string" && name))];
-      typingEl.hidden = names.length === 0;
-      typingEl.textContent = names.length ? `${names.join(", ")} yazıyor...` : "";
-    }
-    if (message.type === "error") showError(message.error || "Mesaj gönderilemedi.");
-  });
+    if (!response.ok) throw new Error("poll");
+    const update = await response.json();
+    if (update.reset) renderHistory(update.messages);
+    else for (const message of update.messages) addMessage(message);
+    messageCount = update.count;
+    if (Array.isArray(update.pages)) renderPages(update.pages);
+    showTyping(update.typing);
+    statusEl.textContent = "Bağlı.";
+  } catch {
+    if (run !== pollRun || !started) return;
+    statusEl.textContent = "Bağlantı sorunu, yeniden deneniyor…";
+  }
+  if (run !== pollRun || !started) return;
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(() => poll(run), document.hidden ? POLL_HIDDEN_MS : POLL_VISIBLE_MS);
 }
+
+function startPolling() {
+  clearTimeout(pollTimer);
+  pollRun += 1;
+  poll(pollRun);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && started) startPolling();
+});
 
 function resizeDraft() {
   draft.style.height = "auto";
@@ -363,7 +375,7 @@ function setPhoto(file) {
 composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = draft.value.replace(/\r\n/g, "\n");
-  if ((!text.trim() && !pendingPhoto) || sending || !socket || socket.readyState !== WebSocket.OPEN) return;
+  if ((!text.trim() && !pendingPhoto) || sending) return;
   sending = true;
   let image = "";
   try {
@@ -380,9 +392,21 @@ composer.addEventListener("submit", async (event) => {
       }
       image = body.id;
     }
-    socket.send(JSON.stringify({ type: "message", text, image }));
+    const response = await apiFetch(`/api/public/pages/${encodeURIComponent(slug)}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, image, client: tabId }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || !body.message) {
+      showError(body.error || "Mesaj gönderilemedi.");
+      return;
+    }
+    showError("");
+    addMessage(body.message);
     clearTimeout(typingTimer);
-    sendTyping(false);
+    typingSent = false;
+    typingSentAt = 0;
     draft.value = "";
     clearPhoto();
     resizeDraft();
@@ -393,10 +417,16 @@ composer.addEventListener("submit", async (event) => {
 });
 
 function sendTyping(active) {
-  if (!socket || socket.readyState !== WebSocket.OPEN) return;
+  if (!chatToken || !started) return;
   if (!active && !typingSent) return;
+  if (active && typingSent && Date.now() - typingSentAt < TYPING_REFRESH_MS) return;
   typingSent = active;
-  socket.send(JSON.stringify({ type: "typing", typing: active }));
+  typingSentAt = active ? Date.now() : 0;
+  apiFetch(`/api/public/pages/${encodeURIComponent(slug)}/typing`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ client: tabId, typing: active }),
+  }).catch(() => {});
 }
 
 draft.addEventListener("input", () => {
@@ -474,7 +504,7 @@ function startChat() {
   if (started || !chatToken) return;
   started = true;
   showChat();
-  loadPage().then(connect).catch(() => showError("Konuşma yüklenemedi."));
+  loadPage().then(startPolling).catch(() => showError("Konuşma yüklenemedi."));
 }
 
 gateForm.addEventListener("submit", async (event) => {
